@@ -1,0 +1,16 @@
+#!/bin/sh
+# 雾凇拼音设置工具 —— 启动本地服务并打开浏览器
+# 用法：rime-ice-set [--no-open] [--no-auto-exit]
+#   --no-open       不自动打开浏览器
+#   --no-auto-exit  页面关闭后不自动停止服务
+# 停止服务：在页面左下角点「停止服务」，或直接 Ctrl+C（正在写入/部署时会等它做完）
+# 可用环境变量：RIME_DIR（默认 ~/Library/Rime）、PORT（默认 8973）
+
+DIR=$(cd "$(dirname "$0")" && pwd)
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "未找到 node，请先安装 Node.js" >&2
+  exit 1
+fi
+
+exec node "$DIR/server.js" "$@"
