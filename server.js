@@ -559,7 +559,7 @@ function importDict(body) {
   }
 
   const { state } = loadState();
-  const backup = makeBackup([cfg.file, '.rime-ice-settings.json']);
+  const backup = makeBackup([cfg.file, '.rime-ice-settings.json'], 'dict-import');
   const now = new Date().toISOString();
   for (const m of mounts) {
     state.customDicts.push({ path: m.path, target, name: m.name, source: m.source, addedAt: now });
@@ -633,6 +633,7 @@ function inferDefaults() {
     fuzzy: [],
     dicts,
     customDicts: [],
+    grammar: readGrammarFromCustom(),
     style: {
       candidate_list_layout: pickScalar(styleBlock, 'candidate_list_layout', 2) || 'stacked',
       text_orientation: pickScalar(styleBlock, 'text_orientation', 2) || 'horizontal',
@@ -665,6 +666,7 @@ function normalizeState(s, defaults) {
     out.dicts[k] = DICT_FILES[k].known.map((d) => d.id).filter((id) => locked.includes(id) || cur.includes(id));
   }
   out.fuzzy = (out.fuzzy || []).filter((id) => FUZZY_RULES.some((r) => r.id === id));
+  out.grammar = normalizeGrammar(out.grammar);
   // 自定义词库目录：只做结构校验，是否启用以 import_tables 实际内容为准
   out.customDicts = (Array.isArray(out.customDicts) ? out.customDicts : []).filter(validCatalogEntry);
   return out;
@@ -708,13 +710,179 @@ function genDefaultCustom(st) {
   return L.join('\n') + '\n';
 }
 
-function genRimeIceCustom(st) {
+// ───────────────────────────── 语法模型（万象） ─────────────────────────────
+//
+// 语法模型由 librime-octagram 提供，配置写在 rime_ice.custom.yaml 的 patch 里。
+// 这些键由本工具接管：启用时整段写出，停用时整段不写。
+
+const GRAMMAR_DEFAULTS = {
+  enabled: false,
+  language: 'wanxiang-lts-zh-hans',
+  collocation_max_length: 8,
+  collocation_min_length: 2,
+  collocation_penalty: -16,
+  non_collocation_penalty: -8,
+  weak_collocation_penalty: -100,
+  rear_penalty: -20,
+  contextual_suggestions: true,
+  max_homophones: 7,
+  max_homographs: 7,
+};
+
+const GRAMMAR_KEYS = [
+  'grammar/language',
+  'grammar/collocation_max_length',
+  'grammar/collocation_min_length',
+  'grammar/collocation_penalty',
+  'grammar/non_collocation_penalty',
+  'grammar/weak_collocation_penalty',
+  'grammar/rear_penalty',
+  'translator/contextual_suggestions',
+  'translator/max_homophones',
+  'translator/max_homographs',
+];
+
+const GRAMMAR_NUM_RANGES = {
+  collocation_max_length: [1, 20],
+  collocation_min_length: [1, 20],
+  collocation_penalty: [-1000, 0],
+  non_collocation_penalty: [-1000, 0],
+  weak_collocation_penalty: [-1000, 0],
+  rear_penalty: [-1000, 0],
+  max_homophones: [0, 50],
+  max_homographs: [0, 50],
+};
+
+/** RIME_DIR 下的 *.gram 模型文件（名字即 grammar/language 的取值） */
+function grammarModels() {
+  let names = [];
+  try { names = fs.readdirSync(RIME_DIR).filter((f) => /\.gram$/.test(f)); } catch (e) { names = []; }
+  return names.sort().map((f) => {
+    let size = 0;
+    try { size = fs.statSync(path.join(RIME_DIR, f)).size; } catch (e) {}
+    return { name: f.replace(/\.gram$/, ''), file: f, size };
+  });
+}
+
+/** 鼠须管是否自带 librime-octagram 插件 */
+function octagramAvailable() {
+  const contents = path.dirname(path.dirname(SQUIRREL));
+  return exists(path.join(contents, 'Frameworks', 'rime-plugins', 'librime-octagram.dylib'));
+}
+
+/** 从 patch 文本里取一个标量，键可以带引号 */
+function patchScalar(text, key) {
+  if (!text) return null;
+  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp('^ {2}"?' + esc + '"?:[ \\t]*(.+?)[ \\t]*$', 'm');
+  const m = text.match(re);
+  if (!m) return null;
+  const v = m[1].replace(/[ \t]+#.*$/, '').trim();
+  if (v === '') return null;
+  if (/^(true|false)$/.test(v)) return v === 'true';
+  if (/^-?\d+$/.test(v)) return Number(v);
+  return v.replace(/^['"]|['"]$/g, '');
+}
+
+/** 读现有 rime_ice.custom.yaml，还原语法模型设置（没配就是关闭） */
+function readGrammarFromCustom() {
+  const g = Object.assign({}, GRAMMAR_DEFAULTS);
+  const text = readText(path.join(RIME_DIR, 'rime_ice.custom.yaml'));
+  const lang = patchScalar(text, 'grammar/language');
+  if (typeof lang !== 'string' || !lang) return g;
+  g.enabled = true;
+  g.language = lang;
+  for (const k of Object.keys(GRAMMAR_NUM_RANGES)) {
+    const v = patchScalar(text, 'grammar/' + k);
+    if (typeof v === 'number') g[k] = v;
+  }
+  for (const k of ['max_homophones', 'max_homographs']) {
+    const v = patchScalar(text, 'translator/' + k);
+    if (typeof v === 'number') g[k] = v;
+  }
+  const cs = patchScalar(text, 'translator/contextual_suggestions');
+  if (typeof cs === 'boolean') g.contextual_suggestions = cs;
+  return normalizeGrammar(g);
+}
+
+function normalizeGrammar(g) {
+  const out = Object.assign({}, GRAMMAR_DEFAULTS, g && typeof g === 'object' ? g : {});
+  out.enabled = out.enabled === true;
+  if (typeof out.language !== 'string' || !/^[\w.-]+$/.test(out.language)) out.language = GRAMMAR_DEFAULTS.language;
+  for (const [k, [lo, hi]] of Object.entries(GRAMMAR_NUM_RANGES)) {
+    let v = Number(out[k]);
+    if (!Number.isFinite(v)) v = GRAMMAR_DEFAULTS[k];
+    out[k] = Math.min(hi, Math.max(lo, Math.round(v)));
+  }
+  out.contextual_suggestions = out.contextual_suggestions !== false;
+  return out;
+}
+
+// rime_ice.custom.yaml 里由本工具接管的顶层 patch 键。
+// 其余顶层键（用户手写的其他补丁）在保存时原样保留，不被覆盖。
+const RIME_ICE_MANAGED_KEYS = ['speller/algebra/+'].concat(GRAMMAR_KEYS);
+
+/** 读出 rime_ice.custom.yaml 里不属于本工具的 patch 顶层键（含缩进子行与紧邻注释） */
+function foreignRimeIceBlocks() {
+  const text = readText(path.join(RIME_DIR, 'rime_ice.custom.yaml'));
+  if (!text) return [];
+  const blocks = [];
+  let cur = null;
+  let pending = [];
+  let inPatch = false;
+  for (const line of text.split('\n')) {
+    if (/^patch:\s*$/.test(line)) { inPatch = true; continue; }
+    if (!inPatch) continue;
+    if (/^\S/.test(line)) { inPatch = false; cur = null; pending = []; continue; }
+    const m = /^ {2}("(?:[^"]+)"|[^:\s][^:]*):/.exec(line);
+    if (m) {
+      const key = m[1].replace(/^"|"$/g, '');
+      cur = { key, lines: pending.concat([line]) };
+      blocks.push(cur);
+      pending = [];
+    } else if (line.trim().startsWith('#')) {
+      pending.push(line); // 注释先攒着：它可能属于下一个键
+    } else if (line.trim() === '') {
+      pending = [];
+    } else if (cur) {
+      if (pending.length) { cur.lines.push(...pending); pending = []; }
+      cur.lines.push(line);
+    } else {
+      pending.push(line);
+    }
+  }
+  return blocks
+    .filter((b) => !RIME_ICE_MANAGED_KEYS.includes(b.key))
+    .map((b) => b.lines);
+}
+
+function grammarLines(g) {
+  if (!g.enabled) return [];
+  const v = (k) => Number(g[k]);
+  return [
+    '  # 语法模型（万象），由 rime-ice-settings 管理',
+    '  "grammar/language": ' + g.language,
+    '  "grammar/collocation_max_length": ' + v('collocation_max_length'),
+    '  "grammar/collocation_min_length": ' + v('collocation_min_length'),
+    '  "grammar/collocation_penalty": ' + v('collocation_penalty'),
+    '  "grammar/non_collocation_penalty": ' + v('non_collocation_penalty'),
+    '  "grammar/weak_collocation_penalty": ' + v('weak_collocation_penalty'),
+    '  "grammar/rear_penalty": ' + v('rear_penalty'),
+    '  "translator/contextual_suggestions": ' + (g.contextual_suggestions ? 'true' : 'false'),
+    '  "translator/max_homophones": ' + v('max_homophones'),
+    '  "translator/max_homographs": ' + v('max_homographs'),
+  ];
+}
+
+function genRimeIceCustom(st, foreign) {
   const L = [MARK, 'patch:'];
   const rules = FUZZY_RULES.filter((r) => st.fuzzy.includes(r.id));
   if (rules.length) {
     L.push('  speller/algebra/+:');
     for (const r of rules) L.push('    - ' + r.rule);
   }
+  for (const l of grammarLines(normalizeGrammar(st.grammar))) L.push(l);
+  for (const blk of (foreign || [])) for (const l of blk) L.push(l);
   return L.join('\n') + '\n';
 }
 
@@ -743,29 +911,49 @@ function ownership() {
   return res;
 }
 
-function makeBackup(files) {
+// 备份最多保留 MAX_BACKUPS 份，超出时自动删掉最旧的，保证磁盘占用不随使用次数增长。
+const MAX_BACKUPS = 10;
+
+function backupDirs() {
+  if (!exists(BACKUP_DIR)) return [];
+  return fs.readdirSync(BACKUP_DIR)
+    .filter((d) => exists(path.join(BACKUP_DIR, d, 'manifest.json')))
+    .sort(); // 时间戳目录名，字典序即时间序
+}
+
+function pruneBackups() {
+  const dirs = backupDirs();
+  const dropped = [];
+  for (const d of dirs.slice(0, Math.max(0, dirs.length - MAX_BACKUPS))) {
+    fs.rmSync(path.join(BACKUP_DIR, d), { recursive: true, force: true });
+    dropped.push(d);
+  }
+  return dropped;
+}
+
+function makeBackup(files, trigger = 'apply') {
   const id = new Date().toISOString().replace(/[:.]/g, '-');
   const dir = path.join(BACKUP_DIR, id);
   fs.mkdirSync(dir, { recursive: true });
-  const manifest = { id, createdAt: new Date().toISOString(), files: [] };
+  const manifest = { id, createdAt: new Date().toISOString(), trigger, files: [] };
+  let bytes = 0;
   for (const f of files) {
     const src = path.join(RIME_DIR, f);
     if (!exists(src)) { manifest.files.push({ file: f, existed: false }); continue; }
     const buf = fs.readFileSync(src);
     fs.writeFileSync(path.join(dir, f), buf);
-    manifest.files.push({ file: f, existed: true, sha256: sha256(buf) });
+    manifest.files.push({ file: f, existed: true, size: buf.length, sha256: sha256(buf) });
+    bytes += buf.length;
   }
+  manifest.bytes = bytes;
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  manifest.pruned = pruneBackups();
   return manifest;
 }
 
 function listBackups() {
-  if (!exists(BACKUP_DIR)) return [];
-  return fs.readdirSync(BACKUP_DIR)
-    .filter((d) => exists(path.join(BACKUP_DIR, d, 'manifest.json')))
-    .sort()
-    .reverse()
-    .slice(0, 30)
+  return backupDirs()
+    .reverse() // 最新的在前
     .map((d) => {
       try { return JSON.parse(fs.readFileSync(path.join(BACKUP_DIR, d, 'manifest.json'), 'utf8')); }
       catch (e) { return null; }
@@ -777,6 +965,13 @@ function restoreBackup(id) {
   if (!/^[\w.-]+$/.test(id)) throw new Error('备份 id 非法');
   const dir = path.join(BACKUP_DIR, id);
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  // 回滚前逐个校验，备份被改动或损坏时拒绝写入，避免用一份不可信的快照覆盖当前配置
+  for (const f of manifest.files) {
+    if (!f.existed) continue;
+    const src = path.join(dir, f.file);
+    if (!exists(src)) throw new Error('备份不完整，缺少 ' + f.file);
+    if (f.sha256 && sha256(fs.readFileSync(src)) !== f.sha256) throw new Error('备份已损坏：' + f.file);
+  }
   for (const f of manifest.files) {
     const dst = path.join(RIME_DIR, f.file);
     if (f.existed) fs.copyFileSync(path.join(dir, f.file), dst);
@@ -792,12 +987,12 @@ function applyState(st) {
   const files = MANAGED.slice();
   for (const cfg of Object.values(DICT_FILES)) files.push(cfg.file);
   files.push('.rime-ice-settings.json');
-  const backup = makeBackup(files);
+  const backup = makeBackup(files, 'apply');
 
   const written = [];
   fs.writeFileSync(path.join(RIME_DIR, 'default.custom.yaml'), genDefaultCustom(state));
   written.push('default.custom.yaml');
-  fs.writeFileSync(path.join(RIME_DIR, 'rime_ice.custom.yaml'), genRimeIceCustom(state));
+  fs.writeFileSync(path.join(RIME_DIR, 'rime_ice.custom.yaml'), genRimeIceCustom(state, foreignRimeIceBlocks()));
   written.push('rime_ice.custom.yaml');
   fs.writeFileSync(path.join(RIME_DIR, 'squirrel.custom.yaml'), genSquirrelCustom(state));
   written.push('squirrel.custom.yaml');
@@ -834,7 +1029,7 @@ function setCustomEnabled(target, dictPath, enabled) {
   const active = activeTables(target);
   if (enabled) active.add(dictPath); else active.delete(dictPath);
 
-  const backup = makeBackup([cfg.file, '.rime-ice-settings.json']);
+  const backup = makeBackup([cfg.file, '.rime-ice-settings.json'], 'dict-toggle');
   const entries = dictEntries(target, state, active);
   const next = rewriteImportTables(text, entries, managedIds(target, state));
   const changed = next !== text;
@@ -945,6 +1140,9 @@ const server = http.createServer(async (req, res) => {
           customDicts: customDictMeta(state),
           dictFiles: { cn: DICT_FILES.cn.file, en: DICT_FILES.en.file },
           importRoot: IMPORT_ROOT,
+          grammarModels: grammarModels(),
+          octagram: octagramAvailable(),
+          maxBackups: MAX_BACKUPS,
         },
       });
     }
@@ -982,8 +1180,11 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/api/restore') {
       const body = await readBody(req);
+      // 回滚本身也是一次写入，先给「回滚前」留一份快照，这样回滚也能再被回滚
+      const before = makeBackup(MANAGED.concat(
+        Object.values(DICT_FILES).map((c) => c.file), '.rime-ice-settings.json'), 'pre-restore');
       const m = restoreBackup(body.id);
-      return send(res, 200, { ok: true, manifest: m });
+      return send(res, 200, { ok: true, manifest: m, backup: before });
     }
 
     // 导入自定义词库（文件走 base64，体积上限比普通接口大）

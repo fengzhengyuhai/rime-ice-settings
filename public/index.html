@@ -151,6 +151,8 @@ select,input[type=text],textarea{font:inherit;color:inherit;background:var(--pan
   border-radius:var(--r3);padding:8px 11px;outline:none;transition:border-color .16s,box-shadow .16s}
 select:focus,input[type=text]:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3.5px var(--accent-2)}
 select{min-width:150px}
+input[type=text].num{width:104px;text-align:right;font-variant-numeric:tabular-nums}
+.field .fc .hint{font-size:11px;color:var(--text-3)}
 
 /* 开关 */
 .sw{position:relative;display:inline-flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
@@ -291,12 +293,24 @@ table.diff tr:last-child td{border-bottom:none}
 td.del{color:var(--danger)}td.add{color:var(--ok)}td.k{color:var(--text-2);white-space:nowrap}
 
 /* ───────── 备份 ───────── */
-.backups{display:flex;flex-direction:column;max-height:230px;overflow:auto}
-.bk{display:flex;align-items:center;gap:11px;padding:9px 4px;border-bottom:1px dashed var(--line-2);font-size:12.5px}
+.backups{display:flex;flex-direction:column;max-height:340px;overflow:auto}
+.bk-hint{font-size:11.5px;color:var(--text-3);margin:0 0 8px}
+.bk{position:relative;padding:9px 4px;border-bottom:1px dashed var(--line-2);font-size:12.5px}
 .bk:last-child{border-bottom:none}
+.bk .row{display:flex;align-items:center;gap:11px}
 .bk .bid{color:var(--text-2)}
 .bk .meta{font-size:11.5px;color:var(--text-3)}
+.bk .tag{font-size:11px;padding:1px 6px;border-radius:999px;background:var(--panel-3);color:var(--text-2);white-space:nowrap}
 .bk .sp{flex:1}
+.bk .snap{display:none;margin-top:8px;border:1px solid var(--line);border-radius:var(--r3);background:var(--panel-3);overflow:hidden}
+.bk:hover .snap,.bk:focus-within .snap{display:block}
+.bk .snap table{width:100%;border-collapse:collapse;font-size:11.5px}
+.bk .snap th,.bk .snap td{padding:5px 9px;text-align:left;border-bottom:1px solid var(--line-2);vertical-align:top}
+.bk .snap th{color:var(--text-2);font-weight:620;background:var(--panel-2)}
+.bk .snap tr:last-child td{border-bottom:none}
+.bk .snap td.n{text-align:right;color:var(--text-2);white-space:nowrap}
+.bk .snap td.no{color:var(--danger)}
+.bk .snap .ft{font-size:11px;color:var(--text-3);padding:6px 9px;border-top:1px solid var(--line-2);word-break:break-all}
 .empty{font-size:12.5px;color:var(--text-3);padding:12px 2px}
 
 /* ───────── 右侧 ───────── */
@@ -421,6 +435,7 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
       <a href="#s-basic" data-sec="basic"><span data-icon="keyboard"></span>输入与候选<span class="dot"></span></a>
       <a href="#s-ascii" data-sec="ascii"><span data-icon="arrowUp"></span>中西文切换<span class="dot"></span></a>
       <a href="#s-fuzzy" data-sec="fuzzy"><span data-icon="wave"></span>模糊音<span class="dot"></span></a>
+      <a href="#s-grammar" data-sec="grammar"><span data-icon="spark"></span>语法模型<span class="dot"></span></a>
       <a href="#s-schema" data-sec="schema"><span data-icon="list"></span>方案列表<span class="dot"></span></a>
       <a href="#s-dict" data-sec="dict"><span data-icon="layers"></span>词库<span class="dot"></span></a>
       <a href="#s-import" data-sec="import"><span data-icon="upload"></span>导入词库<span class="dot"></span></a>
@@ -531,6 +546,83 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
       <div class="body" id="fuzzy"></div>
     </section>
 
+    <section class="card" id="s-grammar">
+      <header><div class="ic" data-icon="spark"></div><div>
+        <h2>语法模型</h2>
+        <p class="sub">写入 <span class="mono">rime_ice.custom.yaml</span>。语法模型决定「这几个字连在一起像不像话」，开了之后长句更准、少翻页。模型在你第一次打字时才加载，占用内存约等于模型体积。</p>
+      </div></header>
+      <div class="body tight">
+        <div id="grammarWarn"></div>
+        <div class="field">
+          <div class="fl"><b>启用语法模型</b><span>需要 librime-octagram 插件，鼠须管自带；其他前端请自行确认</span></div>
+          <div class="fc"><label class="sw"><input type="checkbox" id="gramOn"><span class="track"></span><span class="lbl" id="gramOnLbl">关</span></label></div>
+        </div>
+        <div class="field">
+          <div class="fl"><b>模型文件</b><span>配置目录下的 <span class="mono">*.gram</span>，文件名即 <span class="mono">grammar/language</span></span></div>
+          <div class="fc"><select id="gramModel"></select><span class="badge g" id="gramSize"></span></div>
+        </div>
+        <div class="field">
+          <div class="fl"><b>搭配最大长度</b><span>参与搭配判断的最长片段，越大越准也越慢</span></div>
+          <div class="fc"><div class="range">
+            <span class="tick">1</span>
+            <input type="range" id="gramMaxLen" min="1" max="20" step="1">
+            <span class="tick">20</span>
+            <span class="val" id="gramMaxLenVal"></span>
+          </div></div>
+        </div>
+        <div class="field">
+          <div class="fl"><b>搭配最小长度</b><span>短于这个长度的片段不参与搭配判断</span></div>
+          <div class="fc"><div class="range">
+            <span class="tick">1</span>
+            <input type="range" id="gramMinLen" min="1" max="20" step="1">
+            <span class="tick">20</span>
+            <span class="val" id="gramMinLenVal"></span>
+          </div></div>
+        </div>
+        <div class="field">
+          <div class="fl"><b>搭配惩罚</b><span>常见搭配的扣分，绝对值越大越倾向选常见搭配</span></div>
+          <div class="fc"><input type="text" id="gramColPen" class="num" inputmode="numeric" spellcheck="false"><span class="hint mono">collocation_penalty</span></div>
+        </div>
+        <div class="field">
+          <div class="fl"><b>非搭配惩罚</b><span>罕见搭配的扣分</span></div>
+          <div class="fc"><input type="text" id="gramNonPen" class="num" inputmode="numeric" spellcheck="false"><span class="hint mono">non_collocation_penalty</span></div>
+        </div>
+        <div class="field">
+          <div class="fl"><b>弱搭配惩罚</b><span>模型里没有直接证据的搭配的扣分</span></div>
+          <div class="fc"><input type="text" id="gramWeakPen" class="num" inputmode="numeric" spellcheck="false"><span class="hint mono">weak_collocation_penalty</span></div>
+        </div>
+        <div class="field">
+          <div class="fl"><b>句尾惩罚</b><span>片段出现在句尾时的额外扣分</span></div>
+          <div class="fc"><input type="text" id="gramRearPen" class="num" inputmode="numeric" spellcheck="false"><span class="hint mono">rear_penalty</span></div>
+        </div>
+        <div class="field">
+          <div class="fl"><b>上下文建议</b><span>让模型参与整句排序，而不只排当前片段</span></div>
+          <div class="fc"><label class="sw"><input type="checkbox" id="gramCtx"><span class="track"></span><span class="lbl" id="gramCtxLbl">关</span></label></div>
+        </div>
+        <div class="field">
+          <div class="fl"><b>同音候选上限</b><span>参与模型排序的同音词数量，0 为不限</span></div>
+          <div class="fc"><div class="range">
+            <span class="tick">0</span>
+            <input type="range" id="gramHomo" min="0" max="20" step="1">
+            <span class="tick">20</span>
+            <span class="val" id="gramHomoVal"></span>
+          </div></div>
+        </div>
+        <div class="field">
+          <div class="fl"><b>同形候选上限</b><span>参与模型排序的同形词数量，0 为不限</span></div>
+          <div class="fc"><div class="range">
+            <span class="tick">0</span>
+            <input type="range" id="gramHomoG" min="0" max="20" step="1">
+            <span class="tick">20</span>
+            <span class="val" id="gramHomoGVal"></span>
+          </div></div>
+        </div>
+        <div class="btnrow" style="margin-top:4px">
+          <button class="sm ghost" id="btnGramPreset"><span data-icon="refresh"></span>恢复推荐值</button>
+        </div>
+      </div>
+    </section>
+
     <section class="card" id="s-schema">
       <header><div class="ic" data-icon="list"></div><div>
         <h2>方案列表</h2>
@@ -638,7 +730,10 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
         <h2>备份与回滚</h2>
         <p class="sub">每次保存前自动备份到 <span class="mono">.backup/</span>。回滚会还原当时被改动的全部文件。</p>
       </div></header>
-      <div class="body"><div class="backups" id="backups"></div></div>
+      <div class="body">
+        <p class="bk-hint" id="bkHint"></p>
+        <div class="backups" id="backups"></div>
+      </div>
     </section>
   </main>
 
@@ -709,6 +804,7 @@ const ICONS = {
   alert: S('<path d="M12 4l7.5 3v5.5c0 4.3-3.1 6.9-7.5 8-4.4-1.1-7.5-3.7-7.5-8V7z"/><path d="M12 9v4.2M12 16.2h.01"/>'),
   info: S('<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8h.01"/>'),
   power: S('<path d="M12 4v8"/><path d="M7.2 7.2a7.5 7.5 0 1 0 9.6 0"/>'),
+  spark: S('<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 16.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>'),
 };
 function paintIcons(root) {
   (root || document).querySelectorAll('[data-icon]').forEach((el) => {
@@ -800,6 +896,17 @@ const LABELS = {
   'ascii.Control_R': '右 Control 行为',
   'schemas': '方案列表',
   'fuzzy': '模糊音',
+  'grammar.enabled': '启用语法模型',
+  'grammar.language': '语法模型文件',
+  'grammar.collocation_max_length': '搭配最大长度',
+  'grammar.collocation_min_length': '搭配最小长度',
+  'grammar.collocation_penalty': '搭配惩罚',
+  'grammar.non_collocation_penalty': '非搭配惩罚',
+  'grammar.weak_collocation_penalty': '弱搭配惩罚',
+  'grammar.rear_penalty': '句尾惩罚',
+  'grammar.contextual_suggestions': '上下文建议',
+  'grammar.max_homophones': '同音候选上限',
+  'grammar.max_homographs': '同形候选上限',
   'dicts.cn': '中文词库',
   'dicts.en': '英文词库',
   'style.candidate_list_layout': '候选排列',
@@ -814,6 +921,7 @@ const SECTION_OF = (k) => {
   if (k.startsWith('menu.') || k.startsWith('paging.') || k === 'ascii.good_old_caps_lock') return 'basic';
   if (k.startsWith('ascii.')) return 'ascii';
   if (k === 'fuzzy') return 'fuzzy';
+  if (k.startsWith('grammar.')) return 'grammar';
   if (k === 'schemas') return 'schema';
   if (k.startsWith('dicts.')) return 'dict';
   if (k.startsWith('style.')) return 'style';
@@ -862,6 +970,7 @@ function renderAll() {
   renderBasic();
   renderSwitchKeys();
   renderFuzzy();
+  renderGrammar();
   renderSchemas();
   renderDicts();
   renderCustom();
@@ -1007,6 +1116,73 @@ function schemaOrder() {
 function syncSchemas() {
   const on = new Set(STATE.schemas);
   STATE.schemas = schemaOrder().filter((id) => on.has(id));
+}
+
+/* ───────── 语法模型 ───────── */
+const GRAM_PRESET = {
+  collocation_max_length: 8,
+  collocation_min_length: 2,
+  collocation_penalty: -16,
+  non_collocation_penalty: -8,
+  weak_collocation_penalty: -100,
+  rear_penalty: -20,
+  contextual_suggestions: true,
+  max_homophones: 7,
+  max_homographs: 7,
+};
+const GRAM_NUM_FIELDS = [
+  ['gramColPen', 'collocation_penalty', -1000, 0],
+  ['gramNonPen', 'non_collocation_penalty', -1000, 0],
+  ['gramWeakPen', 'weak_collocation_penalty', -1000, 0],
+  ['gramRearPen', 'rear_penalty', -1000, 0],
+];
+const GRAM_RANGE_FIELDS = [
+  ['gramMaxLen', 'collocation_max_length', 1, 20],
+  ['gramMinLen', 'collocation_min_length', 1, 20],
+  ['gramHomo', 'max_homophones', 0, 20],
+  ['gramHomoG', 'max_homographs', 0, 20],
+];
+
+function renderGrammar() {
+  if (!STATE.grammar) STATE.grammar = {};
+  const g = STATE.grammar;
+  const meta = META.meta || {};
+  const models = meta.grammarModels || [];
+
+  const warns = [];
+  if (meta.octagram === false) warns.push('没有检测到 librime-octagram 插件，启用后模型不会生效。');
+  if (!models.length) {
+    warns.push('配置目录里没有 .gram 模型文件，启用后不会生效。把万象 LTS 模型（如 wanxiang-lts-zh-hans.gram）放进配置目录即可。');
+  } else if (g.language && !models.some((m) => m.name === g.language)) {
+    warns.push('当前选的模型文件在配置目录里找不到：' + g.language + '.gram');
+  }
+  $('grammarWarn').innerHTML = warns
+    .map((w) => '<div class="notice" style="margin-bottom:11px"><span class="ni">' + ICONS.alert + '</span><div>' + esc(w) + '</div></div>')
+    .join('');
+
+  const names = models.map((m) => m.name);
+  if (g.language && !names.includes(g.language)) names.unshift(g.language);
+  $('gramModel').innerHTML = names.length
+    ? names.map((n) => `<option value="${esc(n)}"${n === g.language ? ' selected' : ''}>${esc(n)}</option>`).join('')
+    : '<option value="">（未找到模型文件）</option>';
+  const cur = models.find((m) => m.name === g.language);
+  $('gramSize').textContent = cur ? humanSize(cur.size) : '文件缺失';
+  $('gramSize').className = 'badge ' + (cur ? 'g' : 'w');
+
+  $('gramOn').checked = !!g.enabled;
+  syncSwitchLabel('gramOn', 'gramOnLbl');
+  $('gramCtx').checked = g.contextual_suggestions !== false;
+  syncSwitchLabel('gramCtx', 'gramCtxLbl');
+  for (const [id, key] of GRAM_RANGE_FIELDS) {
+    $(id).value = g[key];
+    $(id + 'Val').textContent = g[key];
+  }
+  for (const [id, key] of GRAM_NUM_FIELDS) $(id).value = g[key];
+
+  const on = !!g.enabled;
+  for (const id of ['gramModel', 'gramCtx'].concat(GRAM_RANGE_FIELDS.map((f) => f[0]), GRAM_NUM_FIELDS.map((f) => f[0]))) {
+    $(id).disabled = !on;
+  }
 }
 
 function renderSchemas() {
@@ -1223,19 +1399,47 @@ function renderPreview() {
   });
 }
 
+const BACKUP_TRIGGERS = {
+  apply: '保存设置', 'pre-restore': '回滚前', 'dict-import': '导入词库', 'dict-toggle': '词库开关',
+};
+function fmtBytes(n) {
+  if (!n) return '0 B';
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1048576).toFixed(1) + ' MB';
+}
 function renderBackups() {
   const box = $('backups');
+  const hint = $('bkHint');
   const list = META.backups || [];
+  const max = META.maxBackups || 10;
+  if (hint) {
+    hint.textContent = list.length
+      ? '共 ' + list.length + ' / ' + max + ' 份，超出时自动删除最旧的一份。鼠标悬停可展开这份快照里每个文件的详情。'
+      : '最多保留 ' + max + ' 份，超出时自动删除最旧的一份。';
+  }
   if (!list.length) { box.innerHTML = '<div class="empty">暂无备份。首次保存后这里会出现记录。</div>'; return; }
   box.innerHTML = list.map((b) => {
-    const n = b.files.filter((f) => f.existed).length;
+    const files = b.files || [];
+    const n = files.filter((f) => f.existed).length;
     const when = (b.createdAt || b.id).replace('T', ' ').replace(/\.\d+Z$/, '').replace('Z', '');
-    return `<div class="bk"><span class="bid mono">${esc(when)}</span><span class="meta">${n} 个文件</span>
-      <span class="sp"></span><button class="sm" data-restore="${esc(b.id)}">回滚</button></div>`;
+    const tag = BACKUP_TRIGGERS[b.trigger] || '保存设置';
+    const total = b.bytes != null ? b.bytes : files.reduce((s, f) => s + (f.size || 0), 0);
+    const rows = files.map((f) => f.existed
+      ? '<tr><td class="mono">' + esc(f.file) + '</td><td class="n">' + fmtBytes(f.size) + '</td>'
+        + '<td class="mono" title="' + esc(f.sha256 || '') + '">' + esc((f.sha256 || '').slice(0, 12)) + '</td></tr>'
+      : '<tr><td class="mono">' + esc(f.file) + '</td><td class="no" colspan="2">当时不存在</td></tr>').join('');
+    return '<div class="bk" tabindex="0"><div class="row">'
+      + '<span class="bid mono">' + esc(when) + '</span><span class="tag">' + esc(tag) + '</span>'
+      + '<span class="meta">' + n + ' 个文件 · ' + fmtBytes(total) + '</span>'
+      + '<span class="sp"></span><button class="sm" data-restore="' + esc(b.id) + '">回滚</button></div>'
+      + '<div class="snap"><table><thead><tr><th>文件</th><th class="n">大小</th><th>SHA-256</th></tr></thead>'
+      + '<tbody>' + rows + '</tbody></table>'
+      + '<div class="ft">快照 ID：' + esc(b.id) + '</div></div></div>';
   }).join('');
   box.querySelectorAll('[data-restore]').forEach((b) => {
     b.onclick = async () => {
-      if (!confirm('回滚到 ' + b.dataset.restore + ' ？\n\n当前文件会被该备份覆盖。')) return;
+      if (!confirm('回滚到 ' + b.dataset.restore + ' ？\n\n当前文件会被该备份覆盖，回滚前会自动再存一份快照。')) return;
       try { await api('/api/restore', 'POST', { id: b.dataset.restore }); toast('已回滚，建议点「重新部署」生效'); await load(); }
       catch (e) { toast('回滚失败：' + e.message, true); }
     };
@@ -1259,6 +1463,40 @@ function bind() {
     r.onchange = () => { if (r.checked) { STATE.style.text_orientation = r.value; markDirty(); } };
   });
   $('btnFontSuggest').onclick = () => { STATE.style.font_face = 'LXGW WenKai'; $('fontFace').value = 'LXGW WenKai'; markDirty(); };
+
+  /* 语法模型 */
+  $('gramOn').onchange = (e) => { STATE.grammar.enabled = e.target.checked; renderGrammar(); markDirty(); };
+  $('gramModel').onchange = (e) => { STATE.grammar.language = e.target.value; renderGrammar(); markDirty(); };
+  $('gramCtx').onchange = (e) => { STATE.grammar.contextual_suggestions = e.target.checked; syncSwitchLabel('gramCtx', 'gramCtxLbl'); markDirty(); };
+  for (const [id, key, lo, hi] of GRAM_RANGE_FIELDS) {
+    $(id).oninput = (e) => {
+      STATE.grammar[key] = Number(e.target.value);
+      $(id + 'Val').textContent = e.target.value;
+      markDirty();
+    };
+  }
+  for (const [id, key, lo, hi] of GRAM_NUM_FIELDS) {
+    const el = $(id);
+    el.oninput = () => {
+      const v = Number(el.value);
+      if (el.value.trim() === '' || !Number.isFinite(v)) return; // 输到一半不纠正，失焦时再兜底
+      STATE.grammar[key] = Math.min(hi, Math.max(lo, Math.round(v)));
+      markDirty();
+    };
+    el.onblur = () => {
+      const v = Number(el.value);
+      const fixed = (el.value.trim() === '' || !Number.isFinite(v)) ? GRAM_PRESET[key] : Math.min(hi, Math.max(lo, Math.round(v)));
+      STATE.grammar[key] = fixed;
+      el.value = fixed;
+      markDirty();
+    };
+  }
+  $('btnGramPreset').onclick = () => {
+    Object.assign(STATE.grammar, GRAM_PRESET);
+    renderGrammar();
+    markDirty();
+    toast('已填入推荐值，保存后生效');
+  };
 
   $('btnSave').onclick = () => save(true);
   $('btnSaveOnly').onclick = () => save(false);
@@ -1298,7 +1536,7 @@ function bind() {
       const a = map.get(en.target.id); if (a) a.classList.add('active');
     });
   }, { rootMargin: '-12% 0px -72% 0px', threshold: 0 });
-  ['s-style', 's-basic', 's-ascii', 's-fuzzy', 's-schema', 's-dict', 's-import', 's-io', 's-backup'].forEach((id) => {
+  ['s-style', 's-basic', 's-ascii', 's-fuzzy', 's-grammar', 's-schema', 's-dict', 's-import', 's-io', 's-backup'].forEach((id) => {
     const el = $(id); if (el) io.observe(el);
   });
 }
