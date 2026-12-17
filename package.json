@@ -1,0 +1,9 @@
+{
+  "name": "rime-ice-settings",
+  "version": "1.0.0",
+  "private": true,
+  "description": "雾凇拼音本地可视化设置工具",
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\""
+  }
+}

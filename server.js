@@ -814,6 +814,10 @@ function normalizeGrammar(g) {
     if (!Number.isFinite(v)) v = GRAMMAR_DEFAULTS[k];
     out[k] = Math.min(hi, Math.max(lo, Math.round(v)));
   }
+  // 最小长度不能大于最大长度，否则 octagram 的搭配判断区间为空，行为不可预期
+  if (out.collocation_min_length > out.collocation_max_length) {
+    out.collocation_min_length = out.collocation_max_length;
+  }
   out.contextual_suggestions = out.contextual_suggestions !== false;
   return out;
 }
@@ -959,6 +963,30 @@ function listBackups() {
       catch (e) { return null; }
     })
     .filter(Boolean);
+}
+
+// 备份里的内容预览：只读、只取开头一小段，避免把几十 MB 的词库文件整个读进内存
+const PREVIEW_MAX_BYTES = 64 * 1024;
+
+function backupFilePreview(id, file) {
+  if (!/^[\w.-]+$/.test(String(id || ''))) throw new Error('备份 id 非法');
+  if (!/^[\w.-]+$/.test(String(file || '')) || String(file).includes('..')) throw new Error('文件名非法');
+  const dir = path.join(BACKUP_DIR, id);
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  const entry = (manifest.files || []).find((f) => f.file === file);
+  if (!entry) throw new Error('这份备份里没有 ' + file);
+  if (!entry.existed) return { file, existed: false };
+  const src = path.join(dir, file);
+  if (!exists(src)) throw new Error('备份不完整，缺少 ' + file);
+  const size = fs.statSync(src).size;
+  const len = Math.min(size, PREVIEW_MAX_BYTES);
+  const buf = Buffer.alloc(len);
+  const fd = fs.openSync(src, 'r');
+  try { fs.readSync(fd, buf, 0, len, 0); } finally { fs.closeSync(fd); }
+  let text = buf.toString('utf8');
+  // 截断处可能落在多字节字符中间，丢掉末尾的不完整字节
+  if (len < size) text = text.replace(/\uFFFD+$/, '');
+  return { file, existed: true, size, sha256: entry.sha256 || '', truncated: len < size, text };
 }
 
 function restoreBackup(id) {
@@ -1155,6 +1183,10 @@ const server = http.createServer(async (req, res) => {
         'Content-Disposition': 'attachment; filename="rime-ice-settings.json"',
       });
       return res.end(JSON.stringify(payload, null, 2));
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/backup/file') {
+      return send(res, 200, backupFilePreview(url.searchParams.get('id'), url.searchParams.get('file')));
     }
 
     if (req.method === 'POST' && url.pathname === '/api/apply') {
